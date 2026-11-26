@@ -23,6 +23,8 @@ import { DataTableCompactPager } from "@/components/data-table/DataTableCompactP
 import { DataTableViewOptions } from "@/components/data-table/DataTableViewOptions"
 import { useLogoDrawer } from "@/components/logo/logo-drawer-context"
 import { ReassignDialog } from "@/components/companies/ReassignDialog"
+import { useSession } from "@/context/session"
+import { can } from "@/lib/access"
 import { PamMultiFilter } from "@/components/pickers/Pickers"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -87,6 +89,10 @@ const tone = (name: string) => TONES[[...name].reduce((h, ch) => (h * 31 + ch.ch
 
 export function CompaniesList() {
   const [params, setParams] = useSearchParams()
+  const { user } = useSession()
+  // Write controls only for users the server would allow (it still enforces every request).
+  const canManage = can(user, "companies", "manage")
+  const canImport = can(user, "imports", "manage")
   const drawer = useLogoDrawer()
   const openId = drawer.current?.companyId ?? null
 
@@ -267,7 +273,7 @@ export function CompaniesList() {
                   <DropdownMenuItem onClick={() => copy(c.name)}>
                     <Copy /> Copy company name
                   </DropdownMenuItem>
-                  {(
+                  {canManage && (
                     <>
                       <DropdownMenuSeparator />
                       <DropdownMenuItem onClick={() => setReassignIds([c.id])}>
@@ -275,7 +281,7 @@ export function CompaniesList() {
                       </DropdownMenuItem>
                     </>
                   )}
-                  {(
+                  {canManage && (
                     <>
                       <DropdownMenuSeparator />
                       <DropdownMenuItem variant="destructive" onClick={() => toast.info(`Stop tracking ${c.name}? Confirmation opens here (prototype).`)}>
@@ -293,7 +299,7 @@ export function CompaniesList() {
     return cols
     // openDrawer/navigate are stable for our purposes; columns rebuild when role changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [canManage])
 
   const table = useReactTable({
     data: page?.rows ?? [],
@@ -368,7 +374,7 @@ export function CompaniesList() {
           <Button variant="outline" title="Export companies" onClick={() => toast.success(`Export of ${(page?.total ?? 0).toLocaleString("en-IN")} companies started`, { description: "Large exports are generated on the server and emailed as a link." })}>
             <Download /> <span className="max-2xl:sr-only">Export</span>
           </Button>
-          {(
+          {canImport && (
             <Button variant="outline" title="Import companies" asChild>
               <Link to="/imports">
                 <Upload /> <span className="max-2xl:sr-only">Import</span>
@@ -389,9 +395,11 @@ export function CompaniesList() {
             <span className="tabular grid h-6 min-w-6 place-items-center rounded-full bg-brand-gradient px-1.5 text-xs font-semibold text-white">{selectedIds.length}</span>
             selected
           </span>
-          <Button variant="ghost" size="sm" className="text-background hover:bg-background/15 hover:text-background" onClick={() => setReassignIds(selectedIds)}>
-            <UserRound /> Reassign PAM
-          </Button>
+          {canManage && (
+            <Button variant="ghost" size="sm" className="text-background hover:bg-background/15 hover:text-background" onClick={() => setReassignIds(selectedIds)}>
+              <UserRound /> Reassign PAM
+            </Button>
+          )}
           <Button variant="ghost" size="sm" className="text-background hover:bg-background/15 hover:text-background" onClick={() => toast.success(`Exported ${selectedIds.length} companies`)}>
             <Download /> Export
           </Button>

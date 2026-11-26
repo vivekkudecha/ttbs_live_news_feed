@@ -13,7 +13,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { SessionProvider, useSession } from "@/context/session"
 import { can, isAdmin } from "@/lib/access"
 import { routeChunks } from "@/lib/route-chunks"
-import type { ModuleKey } from "@/api/types"
+import type { ModuleKey, PermLevel } from "@/api/types"
 import Login from "@/pages/Login"
 import Dashboard from "@/pages/Dashboard"
 import ChangePassword from "@/pages/ChangePassword"
@@ -67,10 +67,10 @@ function Guard({ children }: { children: ReactNode }) {
   return <>{children}</>
 }
 
-/** Page guard: the module (or admin role) this page belongs to. */
-function Allow({ module, admin, children }: { module?: ModuleKey; admin?: boolean; children: ReactNode }) {
+/** Page guard: the module (or admin role) this page belongs to; `level="manage"` for editor pages. */
+function Allow({ module, level = "view", admin, children }: { module?: ModuleKey; level?: PermLevel; admin?: boolean; children: ReactNode }) {
   const { user } = useSession()
-  const ok = admin ? isAdmin(user) : !module || can(user, module)
+  const ok = admin ? isAdmin(user) : !module || can(user, module, level)
   if (ok) return <>{children}</>
   return (
     <EmptyState icon={Lock} title="No access">
@@ -127,9 +127,9 @@ export default function App() {
                   <Route path="imports" element={<Allow module="imports"><Imports /></Allow>} />
                   <Route path="templates" element={<Templates />} />
                   <Route path="schedules" element={<Allow module="runs"><Research /></Allow>} />
-                  <Route path="schedules/new" element={<Allow module="runs"><ScheduleEditor /></Allow>} />
+                  <Route path="schedules/new" element={<Allow module="runs" level="manage"><ScheduleEditor /></Allow>} />
                   <Route path="schedules/:id" element={<Allow module="runs"><ScheduleDetail /></Allow>} />
-                  <Route path="schedules/:id/edit" element={<Allow module="runs"><ScheduleEditor /></Allow>} />
+                  <Route path="schedules/:id/edit" element={<Allow module="runs" level="manage"><ScheduleEditor /></Allow>} />
                   <Route path="telemetry" element={<Allow module="telemetry"><Telemetry /></Allow>} />
                   <Route path="integrations" element={<Allow module="integrations"><Integrations /></Allow>} />
                   <Route path="costs" element={<Allow module="costs"><Costs /></Allow>} />

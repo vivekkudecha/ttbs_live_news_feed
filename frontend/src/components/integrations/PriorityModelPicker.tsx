@@ -17,7 +17,7 @@ import { ownerLabel, shortModel } from "@/lib/models"
 /** Names that usually mean a small, cheap model. */
 const LOW_COST = /haiku|mini|nano|lite|flash|sonar(?!-pro)|small/i
 
-export function PriorityModelPicker({ c }: { c: LlmConfig }) {
+export function PriorityModelPicker({ c, canEdit = true }: { c: LlmConfig; canEdit?: boolean }) {
   const load = useLoadLlmModels()
   const save = useSavePriorityModel()
   const [models, setModels] = useState<LlmModel[] | null>(null)
@@ -72,7 +72,7 @@ export function PriorityModelPicker({ c }: { c: LlmConfig }) {
             )}
           </p>
         </div>
-        {!models && (
+        {canEdit && !models && (
           <Button variant="outline" size="sm" onClick={open} disabled={load.isPending}>
             {load.isPending ? <Loader2 className="animate-spin" /> : <ListRestart />} Change
           </Button>

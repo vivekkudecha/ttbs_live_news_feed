@@ -58,6 +58,8 @@ import { errorMessage } from "@/api/http"
 import type { EmailQuota, EmailSettings } from "@/api/types"
 import { fmtDateTime } from "@/lib/format"
 import { cn } from "@/lib/utils"
+import { useSession } from "@/context/session"
+import { can } from "@/lib/access"
 
 const EXCHANGE_DEFAULTS = { perMinute: 30, perHour: 3600, perDay: 10000, safetyMarginPct: 5 }
 const num = (n: number) => n.toLocaleString("en-IN")
@@ -87,7 +89,9 @@ export function EmailProviderSettings() {
   const s = settings.data
   return (
     <div className="space-y-4">
-      <ModeBanner s={s} />
+      <ReadOnlyUnlessManage>
+        <ModeBanner s={s} />
+      </ReadOnlyUnlessManage>
       <Tabs defaultValue={s.configured ? "quota" : "connection"}>
         <TabsList>
           <TabsTrigger value="connection">
@@ -101,17 +105,34 @@ export function EmailProviderSettings() {
           </TabsTrigger>
         </TabsList>
         <TabsContent value="connection" className="mt-4">
-          <ConnectionCard s={s} />
+          <ReadOnlyUnlessManage>
+            <ConnectionCard s={s} />
+          </ReadOnlyUnlessManage>
         </TabsContent>
-        <TabsContent value="quota" className="mt-4 space-y-4">
-          <QuotaCard q={s.quota} />
-          <LimitsCard s={s} />
+        <TabsContent value="quota" className="mt-4">
+          <ReadOnlyUnlessManage className="space-y-4">
+            <QuotaCard q={s.quota} />
+            <LimitsCard s={s} />
+          </ReadOnlyUnlessManage>
         </TabsContent>
         <TabsContent value="policy" className="mt-4">
-          <PolicyCard s={s} />
+          <ReadOnlyUnlessManage>
+            <PolicyCard s={s} />
+          </ReadOnlyUnlessManage>
         </TabsContent>
       </Tabs>
     </div>
+  )
+}
+
+/** View-only users (integrations:view) see the settings with every control disabled: a disabled
+ * fieldset disables all buttons, inputs and switches inside it. The server enforces "manage". */
+function ReadOnlyUnlessManage({ className, children }: { className?: string; children: ReactNode }) {
+  const { user } = useSession()
+  return (
+    <fieldset disabled={!can(user, "integrations", "manage")} className={cn("m-0 min-w-0 border-0 p-0", className)}>
+      {children}
+    </fieldset>
   )
 }
 

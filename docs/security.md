@@ -55,7 +55,33 @@ Code: `backend/app/core/permissions.py`, `authorize()` in `backend/app/api/deps.
 - One guard on every `/api/v1` router decides from the matched **route template**. It **fails closed**: a route without a rule is refused, and `tests/test_auth.py` fails the build if any route is uncovered.
 - Public: only `/api/v1/health`, `/api/v1/auth/login`, `/api/v1/auth/password-policy`.
 - User management (`/api/v1/users/*`) is admin-only. Admins cannot deactivate or demote themselves, and the last active admin cannot be removed.
-- The SPA hides what a user cannot open, but the server enforces every request.
+- The SPA hides what a user cannot open, but the server enforces every request. Write controls (reassign, upload, schedule, requeue, provider settings...) are hidden or disabled for users with only `view`.
+
+### Endpoints open to every signed-in user
+
+These serve pickers and reference data across pages, so they need a session but no module. Fields
+that belong to a module are returned only to users who have that module:
+
+| Endpoint | Returns | Module-only fields |
+|---|---|---|
+| `GET /companies/search` | active companies: id, name, industry | none |
+| `GET /pams/search`, `GET /pams/by-ids` | PAMs: id, name, active, logo count | `email` (and matching on email) only with `pams:view` |
+| `GET /templates` | the **active** research prompt (read-only view) | version history and authors only with `integrations:view` |
+| `GET /auth/modules` | module names and labels | none |
+
+`GET /channels` (delivery channels, including the sender mailbox) needs `integrations:view`.
+`POST /settings/llm/{provider}/models` needs `integrations:manage`: it accepts an API key and calls
+the provider with it, so view-only users cannot use the server to test keys.
+
+### Accepted by design
+
+- `runs:view` includes a run's own audit rows (`/runs/{id}/audit`) and costs (`/runs/{id}/costs`);
+  `dashboard:view` includes month-to-date spend and the budget. The full audit log and the cost
+  ledger still need `audit` and `costs`.
+- No row-level scoping today: a member with a module sees all of its rows. The hook for future
+  per-user rules is `app/api/scope.py`.
+- The API's Prometheus `/metrics` has no authentication. It is reachable only inside the container
+  network; the gateway answers `404` for `/metrics`.
 
 ## Input, output and errors
 

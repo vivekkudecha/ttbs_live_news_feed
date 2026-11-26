@@ -56,8 +56,10 @@ EXACT: dict[str, str] = {
     f"{P}/auth/change-password": SESSION,
     f"{P}/auth/modules": SIGNED_IN,
     # Reference data and pickers used across pages (ids + names only).
+    # /templates: the active research prompt only, unless the caller has integrations (see route).
     f"{P}/templates": SIGNED_IN,
-    f"{P}/channels": SIGNED_IN,
+    f"{P}/channels": "integrations",  # delivery channels incl. the sender mailbox: integrations only
+    # Pickers: ids + names; PAM emails only for callers with the pams module (see the routes).
     f"{P}/companies/search": SIGNED_IN,
     f"{P}/pams/search": SIGNED_IN,
     f"{P}/pams/by-ids": SIGNED_IN,
@@ -87,10 +89,11 @@ PREFIXES: tuple[tuple[str, str], ...] = (
 )
 
 # POST endpoints that only read (complex filters in the body).
+# Not /settings/llm/{provider}/models: it takes an arbitrary API key and calls the provider with
+# it, so view-only users could use the server to check keys. It needs "manage" (the edit flow).
 READ_POSTS = frozenset({
     f"{P}/companies/query",
     f"{P}/pams/query",
-    f"{P}/settings/llm/{{provider}}/models",
     f"{P}/research-prompt/preview",
     f"{P}/schedules/preview",
 })

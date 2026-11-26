@@ -30,6 +30,8 @@ import { useDataset, useRenameDataset, useResumeDataset, useSaveUpload, useUploa
 import { ApiError, backend, errorMessage, stageUpload } from "@/api/http"
 import { fmtDateTime } from "@/lib/format"
 import { cn } from "@/lib/utils"
+import { useSession } from "@/context/session"
+import { can } from "@/lib/access"
 import type { Dataset, ImportRowIssue, UploadPreview } from "@/api/types"
 import { DatasetGrid } from "./DatasetGrid"
 import { ResearchPlan } from "./ResearchPlan"
@@ -387,9 +389,11 @@ function Stat({ label, value, tone }: { label: string; value: ReactNode; tone?: 
 }
 
 function LabelEditor({ d }: { d: Dataset }) {
+  const { user } = useSession()
   const rename = useRenameDataset()
   const [editing, setEditing] = useState(false)
   const [value, setValue] = useState(d.label)
+  if (!can(user, "imports", "manage")) return <p className="text-base font-semibold">{d.label}</p>
   if (!editing)
     return (
       <button type="button" className="group inline-flex items-center gap-1.5 text-left text-base font-semibold" onClick={() => setEditing(true)}>
@@ -449,6 +453,7 @@ function IssueList({ issues, errorRows }: { issues: ImportRowIssue[]; errorRows:
 const Issues = ({ d }: { d: Dataset }) => <IssueList issues={d.issues ?? []} errorRows={d.errorRows} />
 
 function Saving({ d }: { d: Dataset }) {
+  const { user } = useSession()
   const resume = useResumeDataset()
   const failed = d.status === "failed"
   return (
@@ -470,7 +475,7 @@ function Saving({ d }: { d: Dataset }) {
           <AlertTitle>{d.validRows ? "The upload stopped before every row was saved" : "No valid rows to save"}</AlertTitle>
           <AlertDescription>
             <p>{d.error}</p>
-            {d.validRows > 0 && (
+            {d.validRows > 0 && can(user, "imports", "manage") && (
               <Button
                 size="sm"
                 variant="outline"
@@ -494,6 +499,9 @@ function Saving({ d }: { d: Dataset }) {
 }
 
 function Saved({ d, onUse, onDone }: { d: Dataset; onUse?: (importId: string) => void; onDone?: () => void }) {
+  const { user } = useSession()
+  // Scheduling research from an upload creates a schedule: runs:manage (server-enforced).
+  const plan = !onUse && can(user, "runs", "manage")
   const companies = d.companies ?? d.saved
   return (
     <div className="space-y-5">
@@ -519,9 +527,9 @@ function Saved({ d, onUse, onDone }: { d: Dataset; onUse?: (importId: string) =>
       </div>
       <Issues d={d} />
 
-      <Tabs defaultValue={onUse ? "data" : "research"}>
+      <Tabs defaultValue={plan ? "research" : "data"}>
         <TabsList>
-          {!onUse && (
+          {plan && (
             <TabsTrigger value="research">
               <CalendarClock /> Schedule research
             </TabsTrigger>
@@ -530,7 +538,7 @@ function Saved({ d, onUse, onDone }: { d: Dataset; onUse?: (importId: string) =>
             <Table2 /> View &amp; edit data
           </TabsTrigger>
         </TabsList>
-        {!onUse && (
+        {plan && (
           <TabsContent value="research" className="mt-4">
             <ResearchPlan importId={d.id} label={d.label} previousRuns={d.runs ?? 0} lastRunAt={d.lastRunAt} onDone={onDone} />
           </TabsContent>

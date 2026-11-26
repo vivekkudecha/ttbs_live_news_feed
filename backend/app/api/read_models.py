@@ -642,20 +642,29 @@ def query_pams(uow: UnitOfWork, q: dict[str, Any]) -> dict[str, Any]:
     return pams_view(pam_base(uow), q)
 
 
-def search_pams(uow: UnitOfWork, q: str, limit: int, active_only: bool, exclude_id: str | None) -> list[dict[str, Any]]:
+def search_pams(uow: UnitOfWork, q: str, limit: int, active_only: bool, exclude_id: str | None,
+                with_email: bool = True) -> list[dict[str, Any]]:
+    """PAM picker. `with_email=False` (callers without the pams module) neither returns emails nor
+    matches on them, so the search cannot be used to probe whether an address exists."""
     stmt = select(Pam)
     if active_only:
         stmt = stmt.where(Pam.active.is_(True))
     if exclude_id and _int(exclude_id):
         stmt = stmt.where(Pam.id != _int(exclude_id))
     for t in _tokens(q):
-        stmt = stmt.where(or_(Pam.name.ilike(f"%{t}%"), Pam.email.ilike(f"%{t}%")))
-    return pam_options(uow, list(uow.session.scalars(stmt.order_by(Pam.name).limit(min(limit, 100)))))
+        stmt = stmt.where(or_(Pam.name.ilike(f"%{t}%"), Pam.email.ilike(f"%{t}%")) if with_email else Pam.name.ilike(f"%{t}%"))
+    out = pam_options(uow, list(uow.session.scalars(stmt.order_by(Pam.name).limit(min(limit, 100)))))
+    return out if with_email else _without_email(out)
 
 
-def get_pams(uow: UnitOfWork, ids: list[str]) -> list[dict[str, Any]]:
+def get_pams(uow: UnitOfWork, ids: list[str], with_email: bool = True) -> list[dict[str, Any]]:
     wanted = [i for i in (_int(x) for x in ids) if i]
-    return pam_options(uow, list(uow.session.scalars(select(Pam).where(Pam.id.in_(wanted))))) if wanted else []
+    out = pam_options(uow, list(uow.session.scalars(select(Pam).where(Pam.id.in_(wanted))))) if wanted else []
+    return out if with_email else _without_email(out)
+
+
+def _without_email(options: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [{k: v for k, v in o.items() if k != "email"} for o in options]
 
 
 # --- Dataset rows (uploaded Excel, editable grid) -----------------------------------------------------
@@ -752,8 +761,11 @@ def live_changes(uow: UnitOfWork, run_id: str, since: datetime | None) -> dict[s
 # --- FinOps, templates, channels ---------------------------------------------------------------------
 
 
-def templates(uow: UnitOfWork) -> list[dict[str, Any]]:
-    """Read-only summary of the research prompt (the editor uses /research-prompt)."""
+def templates(uow: UnitOfWork, full: bool = True) -> list[dict[str, Any]]:
+    """Read-only summary of the research prompt (the editor uses /research-prompt).
+
+    `full=False` (callers without the integrations module): only the active version, without
+    who created it; the version history stays behind integrations:view."""
     from app.services import llm_config, research_prompts
 
     active = llm_config.get_active_row(uow)
@@ -785,12 +797,13 @@ def templates(uow: UnitOfWork) -> list[dict[str, Any]]:
             "excelColumns": ["Company", "Category", "Key signals", "Opportunity type", "Recommended outreach approach", "Sources"],
         }
 
+    versions = [one(v) for v in rows] if full else [{**one(cur), "createdBy": ""}]
     return [{
         "id": "t1",
         "name": "TTBS account signals",
         "description": "Research prompt sent to the active AI for every company. Editable under Output templates → Research prompt.",
         "activeVersion": spec.version,
-        "versions": [one(v) for v in rows],
+        "versions": versions,
     }]
 
 

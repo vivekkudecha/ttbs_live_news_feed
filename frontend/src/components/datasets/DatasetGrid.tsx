@@ -19,6 +19,8 @@ import { useDatasetRows, useDeleteDatasetRows, useUpdateDatasetRow } from "@/api
 import { errorMessage } from "@/api/http"
 import { useDebounced } from "@/lib/use-debounced"
 import { cn } from "@/lib/utils"
+import { useSession } from "@/context/session"
+import { can } from "@/lib/access"
 import type { DatasetRow, DatasetRowPatch, DatasetRowQuery } from "@/api/types"
 
 const ALL = "__all"
@@ -51,6 +53,9 @@ function SortHead({ id, label, sort, desc, onSort, className }: { id: SortKey; l
 }
 
 export function DatasetGrid({ datasetId, pageSize = 25, className }: { datasetId: string; pageSize?: number; className?: string }) {
+  const { user } = useSession()
+  // Editing and deleting rows needs imports:manage (the server enforces it); others only read.
+  const canEdit = can(user, "imports", "manage")
   const [search, setSearch] = useState("")
   const [pamId, setPamId] = useState(ALL)
   const [sort, setSort] = useState<SortKey>("company")
@@ -172,7 +177,7 @@ export function DatasetGrid({ datasetId, pageSize = 25, className }: { datasetId
           </SelectContent>
         </Select>
         <div className="flex items-center gap-2 lg:ml-auto">
-          {selected.size > 0 && (
+          {canEdit && selected.size > 0 && (
             <Button variant="outline" size="sm" className="text-destructive" onClick={() => setConfirm([...selected])}>
               <Trash2 /> Delete {n(selected.size)} selected
             </Button>
@@ -186,15 +191,17 @@ export function DatasetGrid({ datasetId, pageSize = 25, className }: { datasetId
           <TableHeader>
             <TableRow>
               <TableHead className="w-10 pl-3">
-                <Checkbox
-                  aria-label="Select all rows on this page"
-                  checked={allOnPage}
-                  onCheckedChange={(v) => {
-                    const next = new Set(selected)
-                    pageIds.forEach((id) => (v === true ? next.add(id) : next.delete(id)))
-                    setSelected(next)
-                  }}
-                />
+                {canEdit && (
+                  <Checkbox
+                    aria-label="Select all rows on this page"
+                    checked={allOnPage}
+                    onCheckedChange={(v) => {
+                      const next = new Set(selected)
+                      pageIds.forEach((id) => (v === true ? next.add(id) : next.delete(id)))
+                      setSelected(next)
+                    }}
+                  />
+                )}
               </TableHead>
               <SortHead id="row" label="Row" sort={sort} desc={desc} onSort={onSort} className="w-16" />
               <SortHead id="company" label="Company" sort={sort} desc={desc} onSort={onSort} />
@@ -225,16 +232,18 @@ export function DatasetGrid({ datasetId, pageSize = 25, className }: { datasetId
               return (
                 <TableRow key={r.companyId} data-state={selected.has(r.companyId) ? "selected" : undefined} className="align-top">
                   <TableCell className="pl-3">
-                    <Checkbox
-                      aria-label={`Select ${r.company}`}
-                      checked={selected.has(r.companyId)}
-                      onCheckedChange={(v) => {
-                        const next = new Set(selected)
-                        if (v === true) next.add(r.companyId)
-                        else next.delete(r.companyId)
-                        setSelected(next)
-                      }}
-                    />
+                    {canEdit && (
+                      <Checkbox
+                        aria-label={`Select ${r.company}`}
+                        checked={selected.has(r.companyId)}
+                        onCheckedChange={(v) => {
+                          const next = new Set(selected)
+                          if (v === true) next.add(r.companyId)
+                          else next.delete(r.companyId)
+                          setSelected(next)
+                        }}
+                      />
+                    )}
                   </TableCell>
                   <TableCell className="tabular text-muted-foreground">{r.rowNo || "—"}</TableCell>
                   {isEditing ? (
@@ -274,14 +283,16 @@ export function DatasetGrid({ datasetId, pageSize = 25, className }: { datasetId
                       </TableCell>
                       <TableCell className="tabular">{r.pamWhatsapp || "—"}</TableCell>
                       <TableCell className="pr-3 text-right">
-                        <div className="flex justify-end gap-1">
-                          <Button size="icon-sm" variant="ghost" aria-label={`Edit ${r.company}`} onClick={() => setEditing({ row: r, draft: toDraft(r) })}>
-                            <Pencil />
-                          </Button>
-                          <Button size="icon-sm" variant="ghost" aria-label={`Delete ${r.company}`} className="text-destructive" onClick={() => setConfirm([r.companyId])}>
-                            <Trash2 />
-                          </Button>
-                        </div>
+                        {canEdit && (
+                          <div className="flex justify-end gap-1">
+                            <Button size="icon-sm" variant="ghost" aria-label={`Edit ${r.company}`} onClick={() => setEditing({ row: r, draft: toDraft(r) })}>
+                              <Pencil />
+                            </Button>
+                            <Button size="icon-sm" variant="ghost" aria-label={`Delete ${r.company}`} className="text-destructive" onClick={() => setConfirm([r.companyId])}>
+                              <Trash2 />
+                            </Button>
+                          </div>
+                        )}
                       </TableCell>
                     </>
                   )}

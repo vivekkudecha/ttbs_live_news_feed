@@ -13,6 +13,7 @@ from app.api import scope
 from app.api.deps import Principal, current_actor, current_principal
 from app.api.listing import listing
 from app.core import cache
+from app.core import permissions as perm
 from app.core.config import get_settings
 from app.core.timeutil import as_utc
 from app.db.models import RUN_ACTIVE
@@ -226,19 +227,24 @@ def update_pam(pam_id: str, body: PamPatch, actor: str = Depends(current_actor))
         return rm._pam_card(p, accounts.pam_profiles(uow))
 
 
+def _has(principal: Principal, module: str) -> bool:
+    """Signed-in picker routes are open to every user; module-only fields need the module."""
+    return perm.allows(principal.permissions.get(module), "view")
+
+
 @router.get("/pams/search")
 def search_pams(
     q: str = "", limit: int = Query(20, ge=1, le=100), active_only: bool = Query(False, alias="activeOnly"),
-    exclude_id: str | None = Query(None, alias="excludeId"),
+    exclude_id: str | None = Query(None, alias="excludeId"), principal: Principal = Depends(current_principal),
 ) -> list[dict[str, Any]]:
     with unit_of_work() as uow:
-        return rm.search_pams(uow, q, limit, active_only, exclude_id)
+        return rm.search_pams(uow, q, limit, active_only, exclude_id, with_email=_has(principal, "pams"))
 
 
 @router.get("/pams/by-ids")
-def pams_by_ids(ids: str = "") -> list[dict[str, Any]]:
+def pams_by_ids(ids: str = "", principal: Principal = Depends(current_principal)) -> list[dict[str, Any]]:
     with unit_of_work() as uow:
-        return rm.get_pams(uow, [x for x in ids.split(",") if x])
+        return rm.get_pams(uow, [x for x in ids.split(",") if x], with_email=_has(principal, "pams"))
 
 
 # --- FinOps, templates, channels --------------------------------------------------------------------
@@ -262,9 +268,9 @@ def finops_ledger_csv(start: str | None = Query(None, alias="from"), end: str | 
 
 
 @router.get("/templates")
-def templates() -> list[dict[str, Any]]:
+def templates(principal: Principal = Depends(current_principal)) -> list[dict[str, Any]]:
     with unit_of_work() as uow:
-        return rm.templates(uow)
+        return rm.templates(uow, full=_has(principal, "integrations"))
 
 
 @router.get("/channels")

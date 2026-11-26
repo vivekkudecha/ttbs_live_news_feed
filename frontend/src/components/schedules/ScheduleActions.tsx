@@ -16,6 +16,8 @@ import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { useDeleteSchedule, useRunScheduleNow, useUpdateSchedule, type Schedule } from "@/api/schedules"
 import { errorMessage } from "@/api/http"
+import { useSession } from "@/context/session"
+import { can } from "@/lib/access"
 
 /**
  * Run now · Edit · Pause/Resume · Delete (confirmed), as a row menu ("menu") or as visible buttons
@@ -23,6 +25,7 @@ import { errorMessage } from "@/api/http"
  */
 export function ScheduleActions({ s, variant = "menu", onDeleted }: { s: Schedule; variant?: "menu" | "buttons"; onDeleted?: () => void }) {
   const navigate = useNavigate()
+  const { user } = useSession()
   const update = useUpdateSchedule()
   const runNow = useRunScheduleNow()
   const remove = useDeleteSchedule()
@@ -53,6 +56,9 @@ export function ScheduleActions({ s, variant = "menu", onDeleted }: { s: Schedul
       },
       onError: (e) => toast.error("Could not delete the schedule", { description: errorMessage(e) }),
     })
+
+  // Every action here changes the schedule or starts a run: runs:manage (server-enforced).
+  if (!can(user, "runs", "manage")) return null
 
   const PauseIcon = s.enabled ? Pause : Play
   const confirmDialog = (

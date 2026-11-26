@@ -53,6 +53,8 @@ import {
 import { useDebounced } from "@/lib/use-debounced"
 import { durationMin, fmtDate, fmtDateTime, fmtUsd, pct, fmtRelative } from "@/lib/format"
 import { cn } from "@/lib/utils"
+import { useSession } from "@/context/session"
+import { can } from "@/lib/access"
 import type { Job, JobPage } from "@/api/types"
 import { ModelName } from "@/components/common/ModelName"
 import { TokenBreakdown } from "@/components/finops/TokenBreakdown"
@@ -91,8 +93,10 @@ function TriggerBadge({ trigger }: { trigger: Job["trigger"] }) {
 
 /** Cancel (active) or Retry failed (finished with failures): shared by the list rows and the detail header. */
 function RunActions({ job, size = "default" }: { job: Job; size?: "sm" | "default" }) {
+  const { user } = useSession()
   const cancel = useCancelJob()
   const retry = useRetryFailed()
+  if (!can(user, "runs", "manage")) return null // cancel / retry: runs:manage (server-enforced)
   if (ACTIVE.has(job.status))
     return (
       <Button

@@ -8,10 +8,14 @@ import { Button } from "@/components/ui/button"
 import { useRetryPriorities } from "@/api/hooks"
 import { errorMessage } from "@/api/http"
 import type { PamPriorities } from "@/api/types"
+import { useSession } from "@/context/session"
+import { can } from "@/lib/access"
 import { shortModel } from "@/lib/models"
 
 export function PriorityActions({ runId, pamId, data, onOpenCompany }: { runId: string; pamId: string; data: PamPriorities; onOpenCompany: (companyId: string) => void }) {
+  const { user } = useSession()
   const retry = useRetryPriorities(runId)
+  const canRetry = can(user, "runs", "manage") // a retry calls the AI again: runs:manage (server-enforced)
   return (
     <section aria-label="Priority actions" className="rounded-xl border border-warning/30 bg-warning/[0.06] px-4 py-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -30,19 +34,21 @@ export function PriorityActions({ runId, pamId, data, onOpenCompany }: { runId: 
       {data.status === "failed" && (
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-sm">
           <p className="min-w-0 text-destructive">Not written: {data.error ?? "the AI did not answer"}. The digest went out without them.</p>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={retry.isPending}
-            onClick={() =>
-              retry.mutate(pamId, {
-                onSuccess: () => toast.success("Writing priority actions again", { description: "The digest is refreshed when they are ready." }),
-                onError: (e) => toast.error("Could not retry", { description: errorMessage(e) }),
-              })
-            }
-          >
-            {retry.isPending ? <Loader2 className="animate-spin" /> : <RotateCcw />} Retry
-          </Button>
+          {canRetry && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={retry.isPending}
+              onClick={() =>
+                retry.mutate(pamId, {
+                  onSuccess: () => toast.success("Writing priority actions again", { description: "The digest is refreshed when they are ready." }),
+                  onError: (e) => toast.error("Could not retry", { description: errorMessage(e) }),
+                })
+              }
+            >
+              {retry.isPending ? <Loader2 className="animate-spin" /> : <RotateCcw />} Retry
+            </Button>
+          )}
         </div>
       )}
 

@@ -22,6 +22,8 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { useActivateLlm, useLlmSettings, useLoadLlmModels, useRemoveLlmConfig, useSaveLlmConfig, useTestLlmConfig } from "@/api/hooks"
 import { errorMessage } from "@/api/http"
 import type { AiProvider, LlmConfig, LlmModel } from "@/api/types"
+import { useSession } from "@/context/session"
+import { can } from "@/lib/access"
 import { ownerLabel, shortModel } from "@/lib/models"
 import { PriorityModelPicker } from "./PriorityModelPicker"
 
@@ -91,6 +93,9 @@ export function AiProviderSettings() {
 }
 
 function ProviderCard({ cfg: c, activeLabel }: { cfg: LlmConfig; activeLabel: string | null }) {
+  const { user } = useSession()
+  // View-only users see the configuration; changing it needs integrations:manage (server-enforced).
+  const canManage = can(user, "integrations", "manage")
   const meta = META[c.provider]
   const Icon = meta.icon
   const loadModels = useLoadLlmModels()
@@ -251,8 +256,8 @@ function ProviderCard({ cfg: c, activeLabel }: { cfg: LlmConfig; activeLabel: st
                 <AlertDescription>{c.lastCheckError}</AlertDescription>
               </Alert>
             )}
-            <PriorityModelPicker c={c} />
-            {(
+            <PriorityModelPicker c={c} canEdit={canManage} />
+            {canManage && (
               <div className="flex flex-wrap gap-2">
                 {!c.active && (
                   <Button size="sm" onClick={onActivate} disabled={activate.isPending}>
@@ -270,7 +275,7 @@ function ProviderCard({ cfg: c, activeLabel }: { cfg: LlmConfig; activeLabel: st
           </>
         )}
 
-        {(
+        {canManage && (
           <>
             {c.configured && <Separator />}
             <div className="space-y-4">

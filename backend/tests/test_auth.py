@@ -168,11 +168,54 @@ def test_member_gets_only_granted_modules(client):
         assert c.get("/api/v1/runs").status_code == 200
         assert c.get("/api/v1/dashboard").status_code == 200
         assert c.get("/api/v1/templates").status_code == 200  # reference data: any signed-in user
+        assert c.get("/api/v1/channels").status_code == 403  # sender mailbox: integrations only
         denied = c.post("/api/v1/runs/1/cancel")
         assert denied.status_code == 403 and denied.json()["error"]["code"] == "forbidden"  # view-only
         for path in ("/api/v1/audit", "/api/v1/imports", "/api/v1/settings/llm", "/api/v1/finops", "/api/v1/users"):
             assert c.get(path).status_code == 403, path
         assert c.post("/api/v1/companies/query", json={}).status_code == 403  # read-POST still needs the module
+
+
+def test_signed_in_pickers_hide_module_only_fields(client):
+    """Picker routes are open to every signed-in user, but PAM emails, the research-prompt history
+    and the delivery channels (sender mailbox) stay behind their modules."""
+    from app.db.models import Pam
+    from app.db.session import unit_of_work
+
+    with unit_of_work() as uow:
+        uow.session.add(Pam(name="Priya Shah", email="priya.shah@example.com", active=True))
+    make_user("nomod", role="member", permissions={})
+    make_user("pamview", role="member", permissions={"pams": "view"})
+
+    with anon_client() as c:
+        sign_in(c, "nomod")
+        found = c.get("/api/v1/pams/search", params={"q": "priya"}).json()
+        assert found and all("email" not in p for p in found)
+        assert c.get("/api/v1/pams/search", params={"q": "example.com"}).json() == []  # no email probing
+        assert all("email" not in p for p in c.get("/api/v1/pams/by-ids", params={"ids": found[0]["id"]}).json())
+
+        tpl = c.get("/api/v1/templates").json()[0]
+        assert len(tpl["versions"]) == 1 and tpl["versions"][0]["version"] == tpl["activeVersion"]
+        assert tpl["versions"][0]["createdBy"] == ""
+        assert c.get("/api/v1/channels").status_code == 403
+
+    with anon_client() as c:
+        sign_in(c, "pamview")
+        assert c.get("/api/v1/pams/search", params={"q": "priya"}).json()[0]["email"] == "priya.shah@example.com"
+
+    assert client.get("/api/v1/channels").status_code == 200  # admin
+    assert "createdBy" in client.get("/api/v1/templates").json()[0]["versions"][0]
+
+
+def test_listing_llm_models_needs_manage(client):
+    """It accepts an arbitrary API key and calls the provider: not a read for view-only users."""
+    make_user("intview", role="member", permissions={"integrations": "view"})
+    with anon_client() as c:
+        sign_in(c, "intview")
+        assert c.get("/api/v1/settings/llm").status_code == 200
+        r = c.post("/api/v1/settings/llm/perplexity/models", json={"apiKey": "pplx-guess"})
+        assert r.status_code == 403 and r.json()["error"]["code"] == "forbidden"
+    assert perm.required_level("POST", "/api/v1/settings/llm/{provider}/models") == "manage"
 
 
 def test_admin_user_lifecycle(client):

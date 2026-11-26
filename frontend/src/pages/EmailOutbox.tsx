@@ -226,11 +226,12 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
 }
 
 function DetailSheet({ id, onClose }: { id: string | null; onClose: () => void }) {
+  const { user } = useSession()
   const d = useNotificationDetail(id)
   const resend = useResendNotification()
   const n = d.data
   const ChannelIcon = n?.channel === "whatsapp" ? MessageCircle : Mail
-  const canResend = n && (n.status === "failed" || n.status === "skipped")
+  const canResend = n && (n.status === "failed" || n.status === "skipped") && can(user, "runs", "manage")
   return (
     <Sheet open={!!id} onOpenChange={(o) => !o && onClose()}>
       <SheetContent showCloseButton={false} className="flex flex-col gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-[min(52rem,94vw)]">
@@ -359,6 +360,9 @@ function DetailSheet({ id, onClose }: { id: string | null; onClose: () => void }
 // --- Dead-letter queue ---------------------------------------------------------------------------------
 
 function DeadLetterTab() {
+  const { user } = useSession()
+  // Requeue / discard need runs:manage (server-enforced); view-only users just review the queue.
+  const canManage = can(user, "runs", "manage")
   const [status, setStatus] = useState<DeadLetterStatus>("open")
   const [discard, setDiscard] = useState<DeadLetter | null>(null)
   const [openId, setOpenId] = useState<string | null>(null)
@@ -443,6 +447,7 @@ function DeadLetterTab() {
         header: () => <span className="block text-right">{status === "open" ? "Actions" : "Resolved"}</span>,
         cell: ({ row }) => {
           const d = row.original
+          if (status === "open" && !canManage) return null
           return status === "open" ? (
             <span className="flex justify-end gap-1">
               <Button size="sm" variant="outline" onClick={() => doRequeue([d.id])} disabled={requeue.isPending}>
@@ -462,7 +467,7 @@ function DeadLetterTab() {
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [status, requeue.isPending],
+    [status, requeue.isPending, canManage],
   )
   const state = useServerTable<DeadLetter, DeadLetterPage>({
     id: "dlq",
@@ -471,7 +476,7 @@ function DeadLetterTab() {
     fetcher: (t) => backend.deadLetters({ ...t, status }),
     pageSize: PAGE,
     getRowId: (d) => d.id,
-    enableRowSelection: status === "open",
+    enableRowSelection: status === "open" && canManage,
     refetchInterval: 15_000,
   })
   const picked = Object.keys(state.table.getState().rowSelection)
@@ -505,7 +510,8 @@ function DeadLetterTab() {
           minWidth="62rem"
           pageSizes={[25, 50, 100]}
           actions={
-            status === "open" && (
+            status === "open" &&
+            canManage && (
               <Button disabled={picked.length === 0 || requeue.isPending} onClick={() => doRequeue(picked, () => state.table.resetRowSelection())}>
                 {requeue.isPending ? <Loader2 className="animate-spin" /> : <RotateCcw />} Requeue {picked.length > 0 && num(picked.length)}
               </Button>

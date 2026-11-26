@@ -22,6 +22,8 @@ import { useResumeDataset } from "@/api/hooks"
 import { backend, datasetFileUrl, errorMessage } from "@/api/http"
 import { fmtDateTime } from "@/lib/format"
 import { cn } from "@/lib/utils"
+import { useSession } from "@/context/session"
+import { can } from "@/lib/access"
 import type { Dataset } from "@/api/types"
 import { Page } from "@/components/common/layout"
 
@@ -44,6 +46,10 @@ function SaveState({ d }: { d: Dataset }) {
 const SAVING = new Set(["analyzing", "queued", "processing"])
 
 export default function Imports() {
+  const { user } = useSession()
+  // Upload / resume need imports:manage; scheduling from an upload needs runs:manage.
+  const canManage = can(user, "imports", "manage")
+  const canSchedule = can(user, "runs", "manage")
   const resume = useResumeDataset()
   const [params, setParams] = useSearchParams()
   const open = params.get("open")
@@ -179,7 +185,7 @@ export default function Imports() {
           const d = row.original
           return (
             <div className="flex justify-end gap-1" onClick={(e) => e.stopPropagation()}>
-              {d.status === "failed" && d.validRows > 0 ? (
+              {d.status === "failed" && d.validRows > 0 && canManage ? (
                 <Button
                   size="sm"
                   variant="outline"
@@ -195,7 +201,7 @@ export default function Imports() {
                 </Button>
               ) : (
                 <Button size="sm" variant="ghost" onClick={() => setOpen(d.id)}>
-                  {d.status !== "completed" ? <FolderOpen /> : <CalendarClock />} {d.status !== "completed" ? "Open" : "Schedule"}
+                  {d.status === "completed" && canSchedule ? <CalendarClock /> : <FolderOpen />} {d.status === "completed" && canSchedule ? "Schedule" : "Open"}
                 </Button>
               )}
               {d.hasFile && (
@@ -211,7 +217,7 @@ export default function Imports() {
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [resume.isPending],
+    [resume.isPending, canManage, canSchedule],
   )
 
   const state = useServerTable<Dataset>({
@@ -236,7 +242,7 @@ export default function Imports() {
             <Button variant="outline" onClick={downloadTemplate}>
               <Download /> Template
             </Button>
-            <UploadDialog />
+            {canManage && <UploadDialog />}
           </>
         }
       />
@@ -244,9 +250,11 @@ export default function Imports() {
       {nothingYet ? (
         <EmptyState icon={FileSpreadsheet} title="No uploads yet">
           <p>Upload the company → PAM Excel to get started. Columns: Company, PAM Name, PAM Email, PAM WhatsApp, and optionally Industry.</p>
-          <div className="mt-4 flex justify-center">
-            <UploadDialog />
-          </div>
+          {canManage && (
+            <div className="mt-4 flex justify-center">
+              <UploadDialog />
+            </div>
+          )}
         </EmptyState>
       ) : (
         <SmartTable
