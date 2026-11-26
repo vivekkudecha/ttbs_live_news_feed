@@ -34,6 +34,7 @@ import type {
   EmailPolicy,
   EmailPreview,
   EmailQuota,
+  EmailDeliveryStatus,
   EmailSettings,
   EmailTemplate,
   EmailTemplateInput,
@@ -212,6 +213,7 @@ export const backend = {
   resumeEmail: () => request<EmailSettings>("POST", "/settings/email/resume"),
   removeEmailSettings: () => request<void>("DELETE", "/settings/email"),
   emailQuota: () => request<EmailQuota>("GET", "/settings/email/quota"),
+  emailDeliveryStatus: () => request<EmailDeliveryStatus>("GET", "/notifications/email-status"),
   emailEstimate: (importId: string) => request<EmailEstimate>("GET", `/notifications/email-estimate${qs({ importId })}`),
 
   // Research prompt (versioned, one active; runs pin the active version when they start)

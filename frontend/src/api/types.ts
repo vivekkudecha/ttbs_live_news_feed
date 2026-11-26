@@ -824,6 +824,8 @@ export interface EmailPolicy {
   backoffBaseS: number
   backoffCapS: number
   sendWhenNoSignals: boolean
+  /** Off: digests have no links at all; sources are listed by name. */
+  includeSourceLinks: boolean
 }
 
 export interface EmailConnection {
@@ -837,10 +839,21 @@ export interface EmailConnection {
 }
 
 /** console = nothing saved (dev: logged, not sent); disabled = saved but switched off (emails wait). */
-export type EmailMode = "console" | "disabled" | "paused" | "active"
+/** `not_configured`: no Microsoft Graph settings, so email digests wait in the queue (never logged as sent).
+ *  `console` only appears in the backend test suite. */
+export type EmailMode = "console" | "not_configured" | "disabled" | "paused" | "active"
+
+/** Can email go out now? (runs module: banners on run, outbox and dashboard pages) */
+export interface EmailDeliveryStatus {
+  mode: EmailMode
+  /** Email digests waiting in the queue. */
+  waiting: number
+  pausedUntil: string | null
+}
 
 export interface EmailQuota {
   mode: EmailMode
+  waiting: number
   pausedUntil: string | null
   pauseReason: string | null
   limits: { configured: { minute: number; hour: number; day: number }; effective: { minute: number; hour: number; day: number }; safetyMarginPct: number }

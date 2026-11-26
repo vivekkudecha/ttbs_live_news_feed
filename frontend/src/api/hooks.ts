@@ -110,6 +110,10 @@ export const useCancelJob = () => useMutation({ mutationFn: (id: string) => back
 export const useRetryFailed = () => useMutation({ mutationFn: (id: string) => backend.retryFailed(id), onSuccess: useJobInvalidate() })
 export const useResendNotification = () => useMutation({ mutationFn: (id: string) => backend.resendNotification(id), onSuccess: useJobInvalidate() })
 
+/** Whether email can go out now (shared by the "email isn't set up" banners); refreshed every 30 s. */
+export const useEmailDeliveryStatus = (enabled = true) =>
+  useQuery({ queryKey: ["emailDeliveryStatus"], queryFn: () => backend.emailDeliveryStatus(), enabled, staleTime: 30_000, refetchInterval: 30_000 })
+
 // ---- Run results board ---------------------------------------------------------------------------
 export const useLogoTimeline = (runId: string, resultId: string | null, live: boolean) =>
   useQuery({

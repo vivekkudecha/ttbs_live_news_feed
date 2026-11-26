@@ -11,6 +11,10 @@ from app.core.errors import ProviderError, RetryableProviderError
 log = logging.getLogger("ttbs.notify")
 
 
+class EmailNotConfigured(RetryableProviderError):
+    """No Microsoft Graph settings: the email waits in the queue (no attempt used) until they are saved."""
+
+
 class ChannelAdapter(Protocol):
     def send(self, recipient: str, payload: dict[str, Any]) -> str: ...
 
@@ -31,8 +35,9 @@ class ConsoleAdapter:
 
 
 def get_adapter(channel: str) -> ChannelAdapter:
-    """Email: Microsoft Graph when it is configured in the UI (Providers & channels), else the
-    NOTIFY_EMAIL_ADAPTER setting (console in development). WhatsApp: NOTIFY_WHATSAPP_ADAPTER."""
+    """Email: Microsoft Graph, configured in the UI (Providers & channels). Without it, email is never
+    faked as sent: EmailNotConfigured (the test suite alone may log it via the console adapter).
+    WhatsApp: NOTIFY_WHATSAPP_ADAPTER."""
     s = get_settings()
     if channel == "email":
         from app.db.session import unit_of_work
@@ -45,6 +50,8 @@ def get_adapter(channel: str) -> ChannelAdapter:
                 if not row.enabled:
                     raise RetryableProviderError("Email delivery is switched off under Providers & channels")
                 return GraphMailAdapter(email_config.credentials(row))
+        if not email_config.console_fallback():
+            raise EmailNotConfigured("Email isn't set up under Providers & channels: the digest waits until it is")
     name = {"email": s.notify_email_adapter, "whatsapp": s.notify_whatsapp_adapter}.get(channel)
     if name == "console":
         return ConsoleAdapter(channel)

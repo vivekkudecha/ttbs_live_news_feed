@@ -17,6 +17,8 @@ export function withoutUrls(text: string | null | undefined): string {
   return (text ?? "")
     .replace(URL_RE, "")
     .replace(/\(\s*(?:[;,|]\s*)*\)/g, "") // "( ; ; )" left by a URL list
+    .replace(/\(\s*[;,|]\s*/g, "(") // "(, page updated …)" -> "(page updated …)"
+    .replace(/\s*[;,|]\s*\)/g, ")") // "(see … ;)" -> "(see …)"
     .replace(/\[\s*\]/g, "")
     .replace(/\s+([.,;])/g, "$1")
     .replace(/\s{2,}/g, " ")

@@ -24,6 +24,7 @@ import { LiveDot } from "@/components/common/LiveDot"
 import { ChartCard } from "@/components/common/ChartCard"
 import { chartTheme } from "@/components/common/chart-theme"
 import { useRootPx } from "@/lib/use-root-px"
+import { EmailSetupBanner } from "@/components/common/EmailSetupBanner"
 
 const n = (x: number) => x.toLocaleString("en-IN")
 
@@ -158,6 +159,8 @@ export default function Dashboard() {
           </>
         }
       />
+
+      <EmailSetupBanner />
 
       {live && (
         <Link to={`/runs/${live.id}`} className="flex flex-wrap items-center gap-3 rounded-lg border border-brand-blue/25 bg-brand-blue/[0.06] px-4 py-3 text-sm transition-colors hover:bg-brand-blue/10">

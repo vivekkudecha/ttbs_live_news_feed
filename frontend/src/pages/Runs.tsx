@@ -58,6 +58,7 @@ import { ModelName } from "@/components/common/ModelName"
 import { TokenBreakdown } from "@/components/finops/TokenBreakdown"
 import { AuditTab, EventsTab, TimelineTab } from "@/components/runs/RunInsights"
 import { RunBoard } from "@/components/runs/board/RunBoard"
+import { EmailSetupBanner } from "@/components/common/EmailSetupBanner"
 import { useLogoDrawer } from "@/components/logo/logo-drawer-context"
 import { Page } from "@/components/common/layout"
 import { LiveDot } from "@/components/common/LiveDot"
@@ -549,6 +550,8 @@ export function RunDetail() {
         back={{ to: `/schedules/${j.scheduleId ?? "unscheduled"}`, label: "Back to its schedule" }}
         actions={<RunActions job={j} />}
       />
+
+      <EmailSetupBanner enabled={j.channels.includes("email")} />
 
       <ProgressHero j={j} rate={s?.ratePerSec} />
 

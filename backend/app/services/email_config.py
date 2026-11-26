@@ -20,6 +20,7 @@ from typing import Any
 from email_validator import EmailNotValidError, validate_email
 
 from app.core import cache, secrets
+from app.core.config import get_settings
 from app.core.errors import AppError, NotFound, ServiceUnavailable, ValidationFailed
 from app.core.timeutil import as_utc, utcnow
 from app.db.models import EmailConfig
@@ -34,7 +35,8 @@ _CTX = "email:graph:client_secret"  # AEAD associated data: the ciphertext only 
 
 # Exchange Online sending limits (per mailbox) used when nothing is saved yet.
 DEFAULT_LIMITS = {"per_minute": 30, "per_hour": 3600, "per_day": 10000, "safety_margin_pct": 5}
-DEFAULT_POLICY = {"max_attempts": 6, "backoff_base_s": 60, "backoff_cap_s": 3600, "send_when_no_signals": False}
+DEFAULT_POLICY = {"max_attempts": 6, "backoff_base_s": 60, "backoff_cap_s": 3600, "send_when_no_signals": False,
+                  "include_source_links": True}
 
 _GUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 _DOMAIN = re.compile(r"^(?=.{4,253}$)([A-Za-z0-9-]{1,63}\.)+[A-Za-z]{2,63}$")
@@ -61,6 +63,7 @@ class Policy:
     backoff_base_s: int
     backoff_cap_s: int
     send_when_no_signals: bool
+    include_source_links: bool = True  # off: digests have no links, sources are listed by name
 
 
 # --- Reads ----------------------------------------------------------------------------------------
@@ -103,6 +106,13 @@ def backoff(p: Policy, attempt: int, retry_after: float | None = None) -> float:
     if retry_after:
         delay = max(delay, float(retry_after))
     return delay + random.uniform(0, min(30.0, delay * 0.1))
+
+
+def console_fallback() -> bool:
+    """Email with no Microsoft Graph settings is only "sent" to the log in the test suite. Anywhere else
+    digests wait in the queue until email is set up: logging an email and calling it sent is how run #11
+    looked delivered while nobody received it."""
+    return get_settings().env == "test"
 
 
 def paused(row: EmailConfig | None, now: datetime) -> bool:
@@ -218,6 +228,7 @@ def save(data: dict[str, Any], actor: str) -> EmailConfig:
         audit.record(uow, "email.config.save", "email_config", row.id,
                      {"before": before, "after": _snapshot(row), "secret_changed": bool(enc), "latency_ms": latency}, actor=actor)
         _changed(uow)
+        uow.after_commit(_kick)  # digests held while email was not set up go out now
     log.info("email config saved", extra={"sender": sender, "secret_changed": bool(enc)})
     return row
 
@@ -316,6 +327,7 @@ def update_policy(data: dict[str, Any], actor: str) -> EmailConfig:
         "backoff_base_s": _bounded(data, "backoff_base_s", 5, 3600),
         "backoff_cap_s": _bounded(data, "backoff_cap_s", 30, 86_400),
         "send_when_no_signals": bool(data.get("send_when_no_signals")),
+        "include_source_links": data.get("include_source_links") is not False,
     }
     if vals["backoff_cap_s"] < vals["backoff_base_s"]:
         raise ValidationFailed("Maximum backoff must be at least the first backoff", code="backoff_inconsistent")

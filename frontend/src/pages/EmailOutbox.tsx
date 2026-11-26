@@ -37,6 +37,7 @@ import { useDebounced } from "@/lib/use-debounced"
 import { fmtDateTime } from "@/lib/format"
 import { useSession } from "@/context/session"
 import { can } from "@/lib/access"
+import { EmailSetupBanner } from "@/components/common/EmailSetupBanner"
 
 const PAGE = 50
 const num = (n: number | undefined) => (n ?? 0).toLocaleString("en-IN")
@@ -60,6 +61,7 @@ export default function EmailOutbox() {
           ) : undefined
         }
       />
+      <EmailSetupBanner />
       <Tabs defaultValue="outbox">
         <TabsList>
           <TabsTrigger value="outbox">

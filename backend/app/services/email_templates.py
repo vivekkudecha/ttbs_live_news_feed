@@ -10,7 +10,9 @@ signals[].{company, category, key_signals, opportunity, outreach, sources[].{tit
 counts.{signals, total}, ai_summary, generated_at.
 Each signal also carries ready-to-show sections (same rules as the web app's lib/findings.ts):
 points[] (key signals split into points, URLs taken out), opportunity_text, outreach_text (URLs taken
-out) and links[].{url, label} (sources plus URLs mentioned in the text, each once).
+out) and links[].{url, label} (sources plus URLs mentioned in the text, each once), source_names[].
+show_links: the delivery policy's "Include source links". When it is off, the digest has no sources at all:
+links[] and source_names[] are empty and URLs are removed from all research text.
 """
 
 import hashlib
@@ -42,7 +44,10 @@ _BOLD = re.compile(r"\*\*(.+?)\*\*")
 
 
 def _rich(value: Any) -> Markup:
-    """Escape research text, then turn **bold** into <strong> and URLs into links."""
+    """Escape research text, then turn **bold** into <strong> and URLs into links. Text that is already
+    formatted (see `_html_context`) passes through unchanged, so `{{ x | rich }}` never links a URL twice."""
+    if isinstance(value, Markup):
+        return value
     s = str(escape(value or ""))
     s = _BOLD.sub(r"<strong>\1</strong>", s)
     s = _URL.sub(r'<a href="\1" style="color:#0072b1">\1</a>', s)
@@ -50,6 +55,8 @@ def _rich(value: Any) -> Markup:
 
 
 def _plain(value: Any) -> str:
+    if isinstance(value, Markup):
+        return value.striptags()
     return _BOLD.sub(r"\1", str(value or ""))
 
 
@@ -66,6 +73,8 @@ def _urls_in(text: str | None) -> list[str]:
 def _without_urls(text: str | None) -> str:
     s = _TEXT_URL.sub("", text or "")
     s = re.sub(r"\(\s*(?:[;,|]\s*)*\)", "", s)  # "( ; ; )" left by a URL list
+    s = re.sub(r"\(\s*[;,|]\s*", "(", s)  # "(, page updated …)" -> "(page updated …)"
+    s = re.sub(r"\s*[;,|]\s*\)", ")", s)  # "(see … ;)" -> "(see …)"
     s = re.sub(r"\[\s*\]", "", s)
     s = re.sub(r"\s+([.,;])", r"\1", s)
     return re.sub(r"\s{2,}", " ", s).strip()
@@ -107,8 +116,10 @@ def _links(item: dict[str, Any]) -> list[dict[str, str]]:
 
 
 def _sections(item: dict[str, Any]) -> dict[str, Any]:
+    links = _links(item)
     return item | {"points": _points(item.get("key_signals")), "opportunity_text": _without_urls(item.get("opportunity")),
-                   "outreach_text": _without_urls(item.get("outreach")), "links": _links(item)}
+                   "outreach_text": _without_urls(item.get("outreach")), "links": links,
+                   "source_names": [lk["label"] for lk in links]}
 
 
 def _env(*, html: bool, strict: bool) -> SandboxedEnvironment:
@@ -125,14 +136,17 @@ _ENVS = {(h, s): _env(html=h, strict=s) for h in (True, False) for s in (True, F
 # --- Context --------------------------------------------------------------------------------------
 
 
-def context(payload: dict[str, Any], ai_summary: str = "") -> dict[str, Any]:
+def context(payload: dict[str, Any], ai_summary: str = "", *, show_links: bool = True) -> dict[str, Any]:
+    """Template variables. `show_links` off (Providers & channels → delivery policy): the digest has no sources
+    at all; `links` and `source_names` are empty and URLs in the text are dropped."""
     pam = payload.get("pam") or {}
     name = pam.get("name") or "there"
     items = payload.get("items") or []
     return {
         "pam": {"name": name, "first_name": name.split(" ")[0], "email": pam.get("email") or ""},
         "run": payload.get("run") or {},
-        "signals": [_sections(i) for i in items if isinstance(i, dict)],
+        "signals": [s if show_links else s | {"links": [], "source_names": []} for s in (_sections(i) for i in items if isinstance(i, dict))],
+        "show_links": show_links,
         "counts": {"signals": payload.get("signals", len(items)), "total": payload.get("total", len(items))},
         "ai_summary": ai_summary,
         # PRIORITY ACTIONS (services/priorities.py), strongest first: shown after all signals.
@@ -167,12 +181,30 @@ SAMPLE_PAYLOAD: dict[str, Any] = {
 # --- Render ---------------------------------------------------------------------------------------
 
 
+# Research text in the context (model output, light markdown). Every template gets it already formatted
+# for its output, so a template that prints `{{ s.opportunity_text }}` without `| rich` still shows bold
+# text instead of raw **asterisks** in the email, and the text version never shows them at all.
+_RESEARCH_FIELDS = ("key_signals", "opportunity", "outreach", "opportunity_text", "outreach_text")
+
+
+def _formatted(ctx: dict[str, Any], fmt: Any) -> dict[str, Any]:
+    if ctx.get("show_links", True):
+        f = lambda v: fmt(v) if isinstance(v, str) else v  # noqa: E731
+    else:  # no links anywhere: drop URLs before formatting (so nothing becomes a link)
+        f = lambda v: fmt(_without_urls(v)) if isinstance(v, str) else v  # noqa: E731
+    signals = [s | {k: f(s[k]) for k in _RESEARCH_FIELDS if k in s} | {"points": [f(p) for p in s.get("points") or []]}
+               for s in ctx.get("signals") or []]
+    actions = [a | {"why_now": f(a.get("why_now")), "action": f(a.get("action"))} for a in ctx.get("priority_actions") or []]
+    return ctx | {"signals": signals, "priority_actions": actions, "ai_summary": f(ctx.get("ai_summary"))}
+
+
 def render(tpl: dict[str, Any], ctx: dict[str, Any], *, strict: bool = False) -> dict[str, str]:
     """{subject, html, text}. Raises jinja2.TemplateError (incl. sandbox SecurityError)."""
-    subject = _ENVS[(False, strict)].from_string(tpl["subject_tpl"]).render(ctx)
+    text_ctx = _formatted(ctx, _plain)
+    subject = _ENVS[(False, strict)].from_string(tpl["subject_tpl"]).render(text_ctx)
     subject = " ".join(subject.split())[:255]
-    html = _ENVS[(True, strict)].from_string(tpl["html_tpl"]).render(ctx) if (tpl.get("html_tpl") or "").strip() else ""
-    text = _ENVS[(False, strict)].from_string(tpl["text_tpl"]).render(ctx) if (tpl.get("text_tpl") or "").strip() else ""
+    html = _ENVS[(True, strict)].from_string(tpl["html_tpl"]).render(_formatted(ctx, _rich)) if (tpl.get("html_tpl") or "").strip() else ""
+    text = _ENVS[(False, strict)].from_string(tpl["text_tpl"]).render(text_ctx) if (tpl.get("text_tpl") or "").strip() else ""
     return {"subject": subject, "html": html, "text": text}
 
 
@@ -385,7 +417,7 @@ def delete_template(template_id: int, actor: str) -> None:
         uow.after_commit(lambda: cache.bump("email"))
 
 
-def preview(data: dict[str, Any], payload: dict[str, Any] | None, *, with_ai: bool) -> dict[str, Any]:
+def preview(data: dict[str, Any], payload: dict[str, Any] | None, *, with_ai: bool, show_links: bool = True) -> dict[str, Any]:
     """Render a (possibly unsaved) template against a real digest or the sample. Optionally runs the AI."""
     from app.services import email_ai
 
@@ -402,7 +434,7 @@ def preview(data: dict[str, Any], payload: dict[str, Any] | None, *, with_ai: bo
         else:
             ai_text = "[AI summary appears here. Tick 'Run AI' to generate a real one.]"
     try:
-        out = render(vals, context(payload, ai_text))
+        out = render(vals, context(payload, ai_text, show_links=show_links))
     except TemplateError as e:
         raise ValidationFailed(f"Template error: {e}", code="template_error") from e
     return out | {"aiSummary": ai_text, "aiError": ai_error, "ai": ai_meta}
@@ -469,9 +501,16 @@ _DEFAULT_HTML = """<!doctype html>
         {% if s.links %}
         <div style="SECTION">
           <div style="FONT_LABEL;color:#586777">Sources</div>
-          {% for l in s.links %}
-          <div style="margin:0 0 2px;font-size:13px"><a href="{{ l.url }}" style="color:#0072b1;text-decoration:none">&#8599; {{ l.label }}</a></div>
-          {% endfor %}
+          {# One clickable source per account; the rest by name. A digest full of outside links plus an
+             "attention" subject was junked by Microsoft 365 (run #11), while either alone was delivered. #}
+          <div style="margin:0 0 2px;font-size:13px">
+            <a href="{{ s.links[0].url }}" style="color:#0072b1;text-decoration:none">&#8599; {{ s.links[0].label }}</a>
+          {% if s.links | length > 1 %}<span style="color:#586777"> · also {{ s.links[1:] | map(attribute='label') | join(', ') }}</span>{% endif %}</div>
+        </div>
+        {% elif s.source_names %}
+        <div style="SECTION">
+          <div style="FONT_LABEL;color:#586777">Sources</div>
+          <div style="margin:0 0 2px;font-size:13px;color:#586777">{{ s.source_names | join(', ') }}</div>
         </div>
         {% endif %}
       </td></tr>
@@ -530,6 +569,8 @@ Sources:
 {% for l in s.links %}
   {{ l.label }}: {{ l.url }}
 {% endfor %}
+{% elif s.source_names %}
+Sources: {{ s.source_names | join(', ') }}
 {% endif %}
 
 {% endfor %}
@@ -551,7 +592,7 @@ DEFAULT_TEMPLATE: dict[str, Any] = {
     "name": "PAM digest (default)",
     "description": ("Built-in digest: greeting, optional AI summary, one card per account with its key signals, opportunity, "
                     "outreach and sources, then the PAM's priority actions."),
-    "subject_tpl": "TTBS signals: {{ counts.signals }} of your {{ counts.total }} accounts need attention ({{ run.window_end }})",
+    "subject_tpl": "TTBS Signals: account updates for {{ pam.first_name }} ({{ run.window_end }})",
     "html_tpl": _DEFAULT_HTML,
     "text_tpl": _DEFAULT_TEXT,
     "ai_enabled": False,

@@ -125,12 +125,15 @@ function ModeBanner({ s }: { s: EmailSettings }) {
       onError: (e) => toast.error("Not changed", { description: errorMessage(e) }),
     })
 
-  if (q.mode === "console")
+  if (q.mode === "console" || q.mode === "not_configured")
     return (
       <Alert>
         <Info />
-        <AlertTitle>Email is not connected: digests are logged by the worker, not sent</AlertTitle>
-        <AlertDescription>Connect a Microsoft 365 mailbox under Connection to start sending. Queued digests are kept and follow the same quota.</AlertDescription>
+        <AlertTitle>Email is not connected: {num(q.waiting ?? q.backlog.pending)} digest{(q.waiting ?? q.backlog.pending) === 1 ? "" : "s"} waiting</AlertTitle>
+        <AlertDescription>
+          Connect a Microsoft 365 mailbox under Connection to start sending. Digests stay queued (never marked sent) and go out, oldest first, as soon as
+          it is saved.
+        </AlertDescription>
       </Alert>
     )
   return (
@@ -723,6 +726,16 @@ function PolicyCard({ s }: { s: EmailSettings }) {
           <span className="text-sm">
             <span className="font-medium">Email PAMs even when none of their accounts has a signal</span>
             <span className="block text-muted-foreground">Off: those digests are skipped (and saved as skipped), which saves quota for the ones that matter.</span>
+          </span>
+        </label>
+        <label className="flex items-start gap-3 rounded-lg border p-3">
+          <Switch checked={v.includeSourceLinks} onCheckedChange={(c) => setV({ ...v, includeSourceLinks: c })} className="mt-0.5" />
+          <span className="text-sm">
+            <span className="font-medium">Include source links in digests</span>
+            <span className="block text-muted-foreground">
+              On: each account shows its sources, with a clickable link to the main one. Off: the email has no sources or links at all. Some company
+              mail filters junk emails with many outside links, so turn this off if digests are not arriving.
+            </span>
           </span>
         </label>
         <Button

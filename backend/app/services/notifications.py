@@ -40,7 +40,7 @@ from app.db.models import (
     Run,
 )
 from app.db.session import UnitOfWork, unit_of_work
-from app.notify.adapters import get_adapter
+from app.notify.adapters import EmailNotConfigured, get_adapter
 from app.services import audit, email_config, email_quota, finops, telemetry
 
 log = logging.getLogger(__name__)
@@ -54,7 +54,7 @@ class _Hold(RetryableProviderError):
     """Not sent on purpose (e.g. AI summary unavailable and the template says hold)."""
 
 
-def _render(nid: int, payload: dict[str, Any], tpl: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any] | None]:
+def _render(nid: int, payload: dict[str, Any], tpl: dict[str, Any], show_links: bool = True) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """(rendered message, AI usage or None). Raises _Hold / ProviderError."""
     from app.services import email_ai, email_templates
 
@@ -69,7 +69,7 @@ def _render(nid: int, payload: dict[str, Any], tpl: dict[str, Any]) -> tuple[dic
             ai_error = str(e)[:300]
             log.warning("AI summary failed; sending without it", extra={"notification_id": nid, "err": ai_error})
     try:
-        out = email_templates.render(tpl, email_templates.context(payload, ai_text))
+        out = email_templates.render(tpl, email_templates.context(payload, ai_text, show_links=show_links))
     except TemplateError as e:
         raise ProviderError(f"Template '{tpl.get('name')}' v{tpl.get('version')} failed to render: {e}") from e
     return out | {"ai_summary": ai_text, "ai_error": ai_error, "template": {"id": tpl.get("id"), "version": tpl.get("version")}}, ai_meta
@@ -87,6 +87,10 @@ def deliver(notification_id: int) -> str:
             # Not handed out by the dispatcher (e.g. an old queue message): let the quota decide.
             uow.after_commit(_kick_dispatcher)
             return "unreserved"
+        if is_email and email_config.get_row(uow) is None and not email_config.console_fallback():
+            # Email was removed after the dispatcher reserved this one: back in the queue, no attempt used.
+            _hold(uow, note)
+            return "held"
         won = s.execute(
             update(Notification)
             .where(Notification.id == notification_id, Notification.status == NOTE_PENDING)
@@ -117,13 +121,24 @@ def deliver(notification_id: int) -> str:
     t0 = time.perf_counter()
     try:
         if is_email and rendered is None:
-            rendered, ai_meta = _render(notification_id, payload, tpl)
+            rendered, ai_meta = _render(notification_id, payload, tpl, pol.include_source_links)
             newly_rendered = True
         adapter = get_adapter(channel)  # inside the try: a misconfigured adapter fails this attempt, not the worker
         adapter_key = getattr(adapter, "key", type(adapter).__name__)
         message = ({**rendered, "notification_id": notification_id} if is_email else payload)
         sent_to_provider = True
         provider_rid = adapter.send(recipient or "", message)
+    except EmailNotConfigured:
+        # Removed while this one was being sent: it was never handed to a provider, so it is not an attempt.
+        with unit_of_work() as uow:
+            s = uow.session
+            keep = {"rendered": rendered, "template_id": (rendered or {}).get("template", {}).get("id"),
+                    "template_version": (rendered or {}).get("template", {}).get("version")} if newly_rendered else {}
+            s.execute(update(Notification).where(Notification.id == notification_id, Notification.status == NOTE_SENDING)
+                      .values(status=NOTE_PENDING, attempts=Notification.attempts - 1, **keep))
+            note = s.get(Notification, notification_id)
+            _hold(uow, note)
+        return "held"
     except RetryableProviderError as e:
         error, err_meta = str(e), _meta(e)
     except ProviderError as e:
@@ -193,6 +208,17 @@ def deliver(notification_id: int) -> str:
         metrics.NOTIFY_ATTEMPTS.labels(channel, ev).inc()
         uow.after_commit(lambda: cache.bump(f"run:{run_id}", "runs", "outbox"))
         return values["status"]
+
+
+def _hold(uow: UnitOfWork, note: Notification) -> None:
+    """Email isn't set up: release the dispatcher's reservation (and its quota slot); the digest stays queued
+    and the dispatcher sends it once Microsoft Graph is saved under Providers & channels."""
+    email_quota.refund(uow, note.quota_key)
+    note.reserved_at, note.quota_key = None, None
+    note.last_error = "Waiting: email isn't set up under Providers & channels"
+    telemetry.event(uow, "notify.held", telemetry.INFO, run_id=note.run_id, pam_id=note.pam_id, notification_id=note.id,
+                    actor="system", channel=note.channel, message=note.last_error)
+    uow.after_commit(lambda: cache.bump(f"run:{note.run_id}", "runs", "outbox"))
 
 
 def _meta(e: Exception) -> dict[str, Any]:

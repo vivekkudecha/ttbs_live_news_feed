@@ -134,7 +134,7 @@ def test_pipeline_sends_rendered_email_through_graph(client, ms):
     assert ms.send.call_count == 2
     msg = json.loads(ms.send.calls[0].request.content)["message"]
     assert msg["body"]["contentType"] == "HTML" and "TTBS Signals" in msg["body"]["content"]
-    assert msg["subject"].startswith("TTBS signals:")
+    assert msg["subject"].startswith("TTBS Signals: account updates for")
     assert msg["replyTo"][0]["emailAddress"]["address"] == "sales-ops@contoso.com"
     assert msg["internetMessageHeaders"][0]["name"] == "X-TTBS-Notification-Id"
     with unit_of_work() as uow:
@@ -479,3 +479,140 @@ def test_unedited_builtin_template_is_upgraded_but_edited_one_is_kept(client, mo
     with unit_of_work() as uow:
         et.ensure_default(uow)
         assert uow.session.scalars(select(EmailTemplate)).one().html_tpl == "<p>my own edit</p>"
+
+
+# --- Email that isn't set up waits (never "sent" to the log) ---------------------------------------------
+
+
+def test_without_graph_settings_email_waits_then_goes_out_once_saved(client, ms, monkeypatch):
+    """Run #11: with no Graph settings, digests were logged by the console adapter and marked sent.
+    Outside the test suite they must wait in the queue (no attempt used) and go out once Graph is saved."""
+    from app.notify.adapters import EmailNotConfigured, get_adapter
+    from app.services import notifications
+
+    monkeypatch.setattr(get_settings(), "env", "dev")
+    with pytest.raises(EmailNotConfigured):
+        get_adapter("email")
+    imp = upload(client, GOOD_ROWS[:1]).json()
+    research(client, imp["id"], ["email"])
+    with unit_of_work() as uow:
+        note = uow.session.scalars(select(Notification)).one()
+        assert (note.status, note.attempts, note.reserved_at) == ("pending", 0, None)
+        assert uow.session.scalar(select(func.count(NotificationAttempt.id))) == 0
+    q = client.get("/api/v1/settings/email/quota").json()
+    assert q["mode"] == "not_configured" and q["waiting"] == 1
+    assert client.get("/api/v1/notifications/email-status").json() == {"mode": "not_configured", "waiting": 1, "pausedUntil": None}
+    assert email_quota.dispatch()["reason"] == "not_configured"
+
+    # A worker that still gets one (settings removed after it was reserved) puts it back, no attempt used.
+    with unit_of_work() as uow:
+        uow.session.get(Notification, note.id).reserved_at = datetime.now(UTC)
+    assert notifications.deliver(note.id) == "held"
+    with unit_of_work() as uow:
+        held = uow.session.get(Notification, note.id)
+        assert (held.status, held.attempts, held.reserved_at) == ("pending", 0, None)
+        assert "isn't set up" in held.last_error
+
+    assert configure(client).status_code == 200  # saving kicks the dispatcher: the held digest goes out
+    assert ms.send.call_count == 1
+    with unit_of_work() as uow:
+        sent = uow.session.get(Notification, note.id)
+        assert sent.status == "sent"
+        tries = uow.session.scalars(select(NotificationAttempt).where(NotificationAttempt.notification_id == note.id)).all()
+        assert [(t.outcome, t.adapter) for t in tries] == [("sent", "graph")]
+    assert client.get("/api/v1/settings/email/quota").json()["mode"] == "active"
+
+
+def test_console_only_deliveries_are_flagged_not_delivered(client, ms):
+    """Migration 0018 marks digests that only reached the console adapter as failed; Graph sends stay sent."""
+    import importlib.util
+    from pathlib import Path
+
+    from app.db import session as db_session
+
+    path = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0018_flag_console_deliveries.py"
+    spec = importlib.util.spec_from_file_location("m0018", path)
+    mig = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mig)
+
+    imp = upload(client, GOOD_ROWS[:1]).json()
+    research(client, imp["id"], ["email"])  # test suite: no Graph settings -> console adapter
+    configure(client)
+    imp2 = upload(client, GOOD_ROWS[2:], label="second").json()
+    research(client, imp2["id"], ["email"])  # Graph
+    with db_session.get_engine().begin() as conn:
+        flagged = mig.flag(conn)
+        assert mig.flag(conn) == []  # idempotent
+    with unit_of_work() as uow:
+        notes = {n.id: n for n in uow.session.scalars(select(Notification))}
+    assert len(flagged) == 1
+    bad = notes[flagged[0]]
+    assert bad.status == "failed" and bad.sent_at is None and bad.last_error.startswith("Not delivered")
+    assert [n.status for i, n in notes.items() if i not in flagged] == ["sent"]
+    # It can be resent now.
+    assert client.post(f"/api/v1/notifications/{bad.id}/resend").status_code == 200
+
+
+# --- Research text is formatted for every template -----------------------------------------------------
+
+
+def test_research_text_renders_bold_in_bare_templates_and_links_once():
+    from app.services import email_templates as et
+
+    ctx = et.context(et.SAMPLE_PAYLOAD, "An **important** week.")
+    bare = {"subject_tpl": "{{ counts.signals }} signals", "text_tpl": "{% for s in signals %}{{ s.opportunity_text }} {{ s.outreach_text }}\n{% endfor %}",
+            "html_tpl": "{% for s in signals %}<p>{{ s.opportunity_text }}</p><p>{{ s.key_signals }}</p>{% endfor %}<p>{{ ai_summary }}</p>"}
+    out = et.render(bare, ctx)
+    assert "<strong>SD-WAN</strong>" in out["html"] and "<strong>important</strong>" in out["html"]
+    assert "**" not in out["html"] and "**" not in out["text"]
+    assert out["html"].count('href="https://example.com/news/1"') == 1  # key_signals URL linked once
+    # Model text is still escaped before **bold** becomes <strong>.
+    evil = et.context({"items": [{"company": "X", "opportunity": "<script>alert(1)</script> **ok**"}]})
+    html = et.render(bare, evil)["html"]
+    assert "<script>" not in html and "&lt;script&gt;" in html and "<strong>ok</strong>" in html
+
+    default = et.render(et.DEFAULT_TEMPLATE, ctx)
+    assert "**" not in default["html"] and "**" not in default["text"]
+    assert 'href="<a' not in default["html"] and "&lt;a href" not in default["html"]  # `| rich` on formatted text: no double links
+
+
+def test_default_digest_links_one_source_per_account_and_plain_subject():
+    """Run #11: the digest with 56 outside links and a '…need attention' subject was junked by Microsoft 365;
+    the same digest with either changed was delivered. The default now links one source per account."""
+    from app.services import email_templates as et
+
+    payload = et.SAMPLE_PAYLOAD | {"items": [et.SAMPLE_PAYLOAD["items"][0] | {"sources": [
+        {"title": "reuters.com", "url": "https://www.reuters.com/a"}, {"title": "nseindia.com", "url": "https://nseindia.com/b.pdf"},
+        {"title": "bmwgroup.com", "url": "https://bmwgroup.com/c"}]}]}
+    out = et.render(et.DEFAULT_TEMPLATE, et.context(payload))
+    assert out["html"].count("href=") == 1 and "also nseindia.com, bmwgroup.com" in out["html"]
+    assert out["subject"] == "TTBS Signals: account updates for Aarav (2026-11-08)" and "attention" not in out["subject"]
+
+
+def test_source_links_setting_removes_every_link_from_digests(client, ms, monkeypatch):
+    """Providers & channels → delivery policy: 'Include source links' off sends digests with no links at all."""
+    from app.services import email_templates as et
+
+    monkeypatch.setattr(get_settings(), "fake_signal_rate", 1.0)  # a signal (with a source URL) for the digest
+
+    configure(client)
+    assert client.get("/api/v1/settings/email").json()["policy"]["includeSourceLinks"] is True
+    body = {"maxAttempts": 6, "backoffBaseS": 60, "backoffCapS": 3600, "sendWhenNoSignals": False, "includeSourceLinks": False}
+    assert client.put("/api/v1/settings/email/policy", json=body).status_code == 200
+    assert client.get("/api/v1/settings/email").json()["policy"]["includeSourceLinks"] is False
+
+    # Rendering: no links anywhere (sources by name), also in a bare template that prints raw key_signals.
+    ctx = et.context(et.SAMPLE_PAYLOAD, "See https://example.com/x", show_links=False)
+    out = et.render(et.DEFAULT_TEMPLATE, ctx)
+    assert "href=" not in out["html"] and "Sources" not in out["html"] and "example.com" not in out["html"]
+    assert "http" not in out["text"] and "Sources" not in out["text"]
+    # A URL list in the text leaves no stray punctuation behind.
+    assert et._without_urls("BMW hubs (https://bmwgroup.com/x, page updated 2026-11-24).") == "BMW hubs (page updated 2026-11-24)."
+    bare = {"subject_tpl": "s", "text_tpl": "", "html_tpl": "{% for s in signals %}{{ s.key_signals }}{% endfor %}{{ ai_summary }}"}
+    assert "http" not in et.render(bare, ctx)["html"]
+
+    # Delivery: the digest sent through Graph has no links.
+    imp = upload(client, GOOD_ROWS[:1]).json()
+    research(client, imp["id"], ["email"])
+    sent = json.loads(ms.send.calls[-1].request.content)["message"]["body"]["content"]
+    assert "href=" not in sent

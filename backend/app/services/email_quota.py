@@ -148,6 +148,10 @@ def dispatch(now: datetime | None = None, *, horizon_s: float | None = None) -> 
     with unit_of_work() as uow:
         uow.advisory_lock(LOCK_EMAIL_DISPATCH)
         row = email_config.get_row(uow)
+        if row is None and not email_config.console_fallback():
+            waiting = uow.session.scalar(select(func.count(Notification.id)).where(
+                Notification.channel == "email", Notification.status == NOTE_PENDING)) or 0
+            return {"dispatched": 0, "reason": "not_configured", "waiting": waiting}  # held: nothing reserved, no attempt used
         if row is not None and not row.enabled:
             return {"dispatched": 0, "reason": "disabled"}
         if email_config.paused(row, now):
@@ -250,9 +254,13 @@ def status(uow: UnitOfWork, now: datetime | None = None) -> dict[str, Any]:
         hourly[(mk * 60) // 3600] = hourly.get((mk * 60) // 3600, 0) + v
     now_hour = int(now.timestamp()) // 3600
     series = [{"hour": datetime.fromtimestamp(h * 3600, UTC).isoformat(), "sent": hourly.get(h, 0)} for h in range(now_hour - 23, now_hour + 1)]
-    mode = "console" if row is None else ("disabled" if not row.enabled else ("paused" if email_config.paused(row, now) else "active"))
+    if row is None:  # without Graph settings email only waits (the test suite alone logs it to the console)
+        mode = "console" if email_config.console_fallback() else "not_configured"
+    else:
+        mode = "disabled" if not row.enabled else ("paused" if email_config.paused(row, now) else "active")
     return {
         "mode": mode,
+        "waiting": pending,  # email digests queued (held while mode is not_configured / disabled / paused)
         "pausedUntil": as_utc(row.paused_until).isoformat() if row and row.paused_until else None,
         "pauseReason": row.pause_reason if row else None,
         "limits": {"configured": {"minute": lim.configured["per_minute"], "hour": lim.configured["per_hour"], "day": lim.configured["per_day"]},

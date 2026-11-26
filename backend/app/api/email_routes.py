@@ -63,6 +63,7 @@ class PolicyIn(sch.In):
     backoff_base_s: int
     backoff_cap_s: int
     send_when_no_signals: bool = False
+    include_source_links: bool = True
 
 
 class EnableIn(sch.In):
@@ -116,7 +117,7 @@ def config_out(row: EmailConfig | None) -> dict[str, Any]:
                    "safetyMarginPct": lim.configured["safety_margin_pct"],
                    "effective": {"perMinute": lim.minute, "perHour": lim.hour, "perDay": lim.day}},
         "policy": {"maxAttempts": pol.max_attempts, "backoffBaseS": pol.backoff_base_s, "backoffCapS": pol.backoff_cap_s,
-                   "sendWhenNoSignals": pol.send_when_no_signals},
+                   "sendWhenNoSignals": pol.send_when_no_signals, "includeSourceLinks": pol.include_source_links},
     }
     if row is None:
         return base | {"enabled": False, "connection": None}
@@ -307,10 +308,21 @@ def _digest_payload(run_id: int, pam_id: int) -> dict[str, Any]:
 def preview_email_template(body: PreviewIn) -> dict[str, Any]:
     """Render a template (saved or a draft) for a real run + PAM, or sample data. `withAi` makes one real AI call."""
     payload = _digest_payload(body.run_id, body.pam_id) if body.run_id and body.pam_id else None
-    return email_templates.preview(body.model_dump(), payload, with_ai=body.with_ai) | {"sample": payload is None}
+    with unit_of_work() as uow:
+        show_links = email_config.policy(email_config.get_row(uow)).include_source_links
+    return email_templates.preview(body.model_dump(), payload, with_ai=body.with_ai, show_links=show_links) | {"sample": payload is None}
 
 
 # --- Outbox & dead-letter queue -------------------------------------------------------------------
+
+
+@router.get("/notifications/email-status")
+def email_delivery_status() -> dict[str, Any]:
+    """Whether email can go out right now, for the run / outbox / dashboard banners (runs module, no
+    settings detail): mode active | not_configured | disabled | paused, and the digests waiting."""
+    with unit_of_work() as uow:
+        q = email_quota.status(uow)
+    return {"mode": q["mode"], "waiting": q["waiting"], "pausedUntil": q["pausedUntil"]}
 
 
 @router.get("/notifications/outbox")

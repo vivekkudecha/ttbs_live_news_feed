@@ -431,6 +431,9 @@ def digest_preview(uow: UnitOfWork, run: Run, pam_id: int) -> dict[str, Any]:
         raise NotFound("PAM not found")
     tpl = email_templates.snapshot(email_templates.active(uow))
     ai = "[The AI summary is written when the email is sent.]" if tpl.get("ai_enabled") else ""
-    out = email_templates.render(tpl, email_templates.context(payload, ai))
+    from app.services import email_config
+
+    show_links = email_config.policy(email_config.get_row(uow)).include_source_links
+    out = email_templates.render(tpl, email_templates.context(payload, ai, show_links=show_links))
     return out | {"asSent": False, "sentAt": None, "status": note.status if note else "none",
                   "recipient": current, "currentRecipient": current}

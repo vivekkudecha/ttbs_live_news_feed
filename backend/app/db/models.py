@@ -22,6 +22,7 @@ from sqlalchemy import (
     UniqueConstraint,
     func,
     text,
+    true,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -403,6 +404,8 @@ class EmailConfig(TimestampMixin, Base):
     backoff_cap_s: Mapped[int] = mapped_column(Integer, default=3600)
     # Delivery policy
     send_when_no_signals: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Off: digests carry no sources or links at all; some mail filters junk link-heavy email.
+    include_source_links: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     paused_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     pause_reason: Mapped[str | None] = mapped_column(String(300))
     # Last verification

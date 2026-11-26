@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils"
 import type { BoardDigest, BoardLogo, BoardPam, DeliveryChannel } from "@/api/types"
 import { n } from "./board-utils"
 import { withoutUrls } from "@/lib/findings"
+import { useEmailDeliveryStatus } from "@/api/hooks"
 
 // ---- Avatar ------------------------------------------------------------------------------------
 
@@ -66,13 +67,20 @@ export function OutcomeBar({ g }: { g: BoardPam }) {
 const CH_ICON: Record<DeliveryChannel, typeof Mail> = { email: Mail, whatsapp: MessageCircle }
 
 export function DigestBadges({ g }: { g: BoardPam }) {
+  const email = useEmailDeliveryStatus().data
+  const emailHeld = email?.mode === "not_configured" || email?.mode === "disabled"
   const chans = Object.entries(g.digests) as [DeliveryChannel, BoardDigest][]
   if (!chans.length) return <span className="text-xs text-muted-foreground">{g.doneAll < g.totalAll ? "After the last logo" : "—"}</span>
   return (
     <div className="flex flex-col items-start gap-1 [&_[data-slot=badge]]:text-2xs">
       {chans.map(([ch, d]) => {
         const Icon = CH_ICON[ch] ?? Mail
-        const detail = d.status === "sent" ? `Sent ${fmtDateTime(d.sentAt)}` : d.lastError ?? d.status
+        const detail =
+          d.status === "sent"
+            ? `Sent ${fmtDateTime(d.sentAt)}`
+            : ch === "email" && d.status === "pending" && emailHeld
+              ? "Waiting for email setup (Providers & channels)"
+              : (d.lastError ?? d.status)
         return (
           <Tooltip key={ch}>
             <TooltipTrigger asChild>
